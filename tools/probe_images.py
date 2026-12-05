@@ -10,7 +10,7 @@ def get(url, n=200000):
 cat = json.load(urllib.request.urlopen("https://dorz0r.github.io/Salzol/data/catalog.json", timeout=60))
 bcs = [k for k in cat if re.fullmatch(r"\d{8,}", k)]
 random.seed(1)
-sample = random.sample(bcs, 150)
+sample = random.sample(bcs, 120)
 def rami(b): s, t, d = get(f"https://img.rami-levy.co.il/product/{b}/small.jpg", 64); return s == 200 and "image" in t
 def off(b):
     s, t, d = get(f"https://world.openfoodfacts.org/api/v2/product/{b}.json?fields=image_front_small_url")
@@ -20,10 +20,17 @@ def shuf(b):
     s, t, d = get(f"https://www.shufersal.co.il/online/he/p/P_{b}")
     m = re.search(rb"https://res\.cloudinary\.com/shufersal/[^\"' ]+?\.(?:png|jpg)", d)
     return (m.group(0).decode() if m else False) if s == 200 else f"http{s}"
+def shufj(b):
+    s, t, d = get(f"https://www.shufersal.co.il/online/he/search/results?q={b}&limit=1")
+    m = re.search(rb"https://res\.cloudinary\.com/shufersal/[^\"' ]+?\.(?:png|jpg)", d)
+    return m.group(0).decode() if m else f"http{s} {t[:20]} {d[:80]!r}"
+def offraw(b):
+    s, t, d = get(f"https://world.openfoodfacts.org/api/v2/product/{b}.json?fields=image_front_small_url")
+    return f"http{s} {d[:120]!r}"
 def pricez(b): s, t, d = get(f"https://m.pricez.co.il/ProductPictures/200x/{b}.jpg", 64); return s == 200 and "image" in t
 def pricez2(b): s, t, d = get(f"https://m.pricez.co.il/ProductPictures/{b}.jpg", 64); return s == 200 and "image" in t
 def yoch(b): s, t, d = get(f"https://yochananof.co.il/catalogsearch/result/?q={b}"); m = re.search(rb"https://[^\"' ]+/media/catalog/product/[^\"' ]+?\.(?:png|jpg|webp)", d); return (m.group(0).decode() if m else f"http{s}")
-SRC = dict(rami=rami, off=off, shuf=shuf, pricez=pricez, pricez2=pricez2, yoch=yoch)
+SRC = dict(pricez=pricez, shufj=shufj, offraw=offraw)
 res = collections.defaultdict(dict); ex = {}
 with cf.ThreadPoolExecutor(24) as pool:
     futs = {pool.submit(f, b): (n, b) for b in sample for n, f in SRC.items()}
