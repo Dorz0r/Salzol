@@ -1,0 +1,280 @@
+"use strict";
+const DEFAULT_HOME_CHAIN = "YOHANANOF";
+const KEY = "salzol.v1";
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const money = n => `<span dir="ltr">₪${n.toFixed(2)}</span>`;
+const moneyT = n => "₪" + n.toFixed(2);
+const S = Object.assign({ list: [], home: null, radius: 3, homeStore: null, off: [], club: false, recent: [] },
+  JSON.parse(localStorage.getItem(KEY) || "{}"));
+const save = () => localStorage.setItem(KEY, JSON.stringify(S));
+const toast = t => { const el = $("toast"); el.textContent = t; el.classList.add("on"); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove("on"), 1600); };
+
+let META = null, STORES = [], CAT = null, CATARR = [], PRICES = {}; // PRICES[file] = {p, m}
+let selected = [];   // branches in comparison: [{store, dist}]
+let homeBranch = null;
+
+// ---------------------------------------------------------------- data
+async function getJSON(url) { const r = await fetch(url, { cache: "no-cache" }); if (!r.ok) throw new Error(url + " " + r.status); return r.json(); }
+async function loadBase() {
+  [META, STORES] = await Promise.all([getJSON("data/meta.json"), getJSON("data/stores.json")]);
+}
+async function loadCatalog() {
+  if (CAT) return;
+  CAT = await getJSON("data/catalog.json");
+  CATARR = Object.entries(CAT).map(([k, v]) => ({ k, n: v[0], b: v[1], sz: v[2], w: v[3], c: v[4], s: (v[0] + " " + v[1]).toLowerCase() }));
+  CATARR.sort((a, b) => b.c - a.c);
+}
+async function loadPrices(files) {
+  await Promise.all(files.filter(f => !PRICES[f]).map(async f => { try { PRICES[f] = await getJSON("data/s/" + f); } catch (e) { PRICES[f] = { p: {}, m: {}, err: 1 }; } }));
+}
+
+// ---------------------------------------------------------------- geo
+function dist(a, b) {
+  const R = 6371, r = Math.PI / 180, dLat = (b[0] - a[0]) * r, dLon = (b[1] - a[1]) * r;
+  const h = Math.sin(dLat / 2) ** 2 + Math.cos(a[0] * r) * Math.cos(b[0] * r) * Math.sin(dLon / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+function pickBranches() {
+  selected = []; homeBranch = null;
+  if (!S.home) return;
+  const me = [S.home.lat, S.home.lon];
+  const withD = STORES.filter(s => s.ll).map(s => ({ store: s, dist: dist(me, s.ll) })).sort((a, b) => a.dist - b.dist);
+  // home store: saved choice, else nearest branch of the default chain
+  homeBranch = withD.find(x => x.store.file === S.homeStore) || withD.find(x => x.store.chain === DEFAULT_HOME_CHAIN) || null;
+  if (homeBranch && !S.homeStore) { S.homeStore = homeBranch.store.file; save(); }
+  const seen = new Set();
+  if (homeBranch && !S.off.includes(homeBranch.store.chain)) { selected.push(homeBranch); seen.add(homeBranch.store.chain); }
+  for (const x of withD) {
+    if (x.dist > S.radius || seen.has(x.store.chain) || S.off.includes(x.store.chain)) continue;
+    seen.add(x.store.chain); selected.push(x);
+  }
+  return withD;
+}
+
+// ---------------------------------------------------------------- pricing
+function linePrice(file, k, q) {
+  const d = PRICES[file]; if (!d) return null;
+  const p = d.p[k]; if (p == null) return null;
+  const m = d.m[k];
+  if (m && (!m[3] || S.club) && q >= m[1]) {
+    const units = Math.floor(q / m[1]) * m[1];
+    return { total: units * m[0] + (q - units) * p, base: q * p, promo: m };
+  }
+  return { total: q * p, base: q * p, promo: null, hint: m && (!m[3] || S.club) ? m : null };
+}
+function compute() {
+  const rows = selected.map(b => {
+    let t = 0, miss = [], promos = 0;
+    for (const it of S.list) { const lp = linePrice(b.store.file, it.k, it.q); if (lp) { t += lp.total; if (lp.promo) promos++; } else miss.push(it.k); }
+    return { b, t, miss, promos };
+  });
+  rows.sort((a, b) => a.miss.length - b.miss.length || a.t - b.t);
+  return rows;
+}
+
+// ---------------------------------------------------------------- render: list
+function itemInfo(k) { const v = CAT && CAT[k]; return v ? { n: v[0], b: v[1], sz: v[2], w: v[3] } : { n: k.replace(/^n:/, ""), b: "", sz: "", w: 0 }; }
+function renderList() {
+  $("listCount").textContent = S.list.length ? `(${S.list.length})` : "";
+  if (!S.list.length) {
+    $("list").innerHTML = `<div class="empty">הרשימה ריקה.<br>חפש מוצר למעלה ולחץ + כדי להוסיף.${S.recent.length ? "<br><br>נקנו לאחרונה:" : ""}</div>` +
+      S.recent.slice(0, 12).map(k => `<div class="res" data-add="${esc(k)}"><div class="t"><div class="n">${esc(itemInfo(k).n)}</div></div><button class="plus">+</button></div>`).join("");
+  } else {
+    $("list").innerHTML = S.list.map((it, i) => {
+      const f = itemInfo(it.k);
+      const ps = selected.map(b => linePrice(b.store.file, it.k, 1)).filter(Boolean).map(x => x.base);
+      const range = ps.length ? (ps.length > 1 && Math.max(...ps) > Math.min(...ps) ? `${money(Math.min(...ps))} עד ${money(Math.max(...ps))}` : money(ps[0])) : "לא נמצא בסניפים הקרובים";
+      return `<div class="item" data-i="${i}"><div class="t"><div class="n">${esc(f.n)}</div><div class="s">${esc([f.b, f.sz].filter(Boolean).join(" · "))}${f.w ? " · לק\"ג" : ""} · ${range}</div></div>
+        <div class="qty"><button data-a="-">${it.q <= (f.w ? 0.5 : 1) ? "🗑" : "−"}</button><span>${it.q}</span><button data-a="+">+</button></div></div>`;
+    }).join("");
+  }
+  const rows = compute();
+  if (S.list.length && rows.length) {
+    const best = rows[0], home = rows.find(r => r.b === homeBranch);
+    const save$ = home && home !== best && home.miss.length === best.miss.length ? home.t - best.t : 0;
+    $("miniSummary").innerHTML = `<div class="mini" data-go="compare">הכי זול: <b>${esc(best.b.store.chainName)}</b> · ${money(best.t)}${save$ > 0.01 ? ` · חוסך <b style="color:var(--green)">${money(save$)}</b> לעומת ${esc(home.b.store.chainName)}` : home === best ? " · הסופר הקבוע שלך הכי זול 🎉" : ""} <span class="muted">‹ להשוואה המלאה</span></div>`;
+  } else $("miniSummary").innerHTML = "";
+}
+
+// ---------------------------------------------------------------- render: compare
+function renderCompare() {
+  if (!S.home) { $("compareHead").innerHTML = `<div class="empty">קודם צריך להגדיר מיקום בהגדרות ⚙️</div>`; $("compare").innerHTML = ""; $("splitNote").textContent = ""; return; }
+  if (!S.list.length) { $("compareHead").innerHTML = `<div class="empty">הוסף מוצרים לרשימה כדי לראות איפה הכי זול.</div>`; $("compare").innerHTML = ""; $("splitNote").textContent = ""; return; }
+  const rows = compute(); if (!rows.length) { $("compareHead").innerHTML = `<div class="empty">אין סניפים בטווח ${S.radius} ק"מ. הגדל את המרחק בהגדרות.</div>`; $("compare").innerHTML = ""; return; }
+  const best = rows[0], home = rows.find(r => r.b === homeBranch) || best;
+  const comparable = r => r.miss.length === best.miss.length;
+  $("compareHead").innerHTML = `<div class="hero"><div>איפה הכי משתלם לקנות את הרשימה?</div><div class="big">${esc(best.b.store.chainName)} · ${money(best.t)}</div>
+    <div>${home !== best && comparable(home) ? `חיסכון של <b>${money(home.t - best.t)}</b> לעומת ${esc(home.b.store.chainName)} (הקבוע שלך)` : home === best ? "הסופר הקבוע שלך הכי זול לרשימה הזו 🎉" : ""}</div>
+    ${best.miss.length ? `<div class="miss" style="color:#ffb4a3">${best.miss.length} מוצרים לא נמצאו בסניף הזה ולא נספרו</div>` : ""}</div>`;
+  $("compare").innerHTML = rows.map((r, i) => {
+    const diff = r.t - home.t, cmp = comparable(r) && comparable(home);
+    return `<div class="sc ${r === best ? "best" : ""} ${r === home ? "home" : ""}" data-f="${esc(r.b.store.file)}">
+      <div class="t"><div class="n">${esc(r.b.store.chainName)}${r === best ? '<span class="badge">הכי זול</span>' : ""}${r === home ? '<span class="badge">הקבוע שלך</span>' : ""}</div>
+      <div class="s">${esc(r.b.store.name)} · ${r.b.dist.toFixed(1)} ק"מ${r.promos ? ` · ${r.promos} מבצעים` : ""}</div>
+      ${r.miss.length ? `<div class="miss">${r.miss.length} מוצרים חסרים</div>` : ""}</div>
+      <div class="p"><div class="tot">${money(r.t)}</div>${r !== home && cmp ? `<div class="d ${diff < 0 ? "neg" : "pos"}"><span dir="ltr">${diff < 0 ? "−" : "+"}₪${Math.abs(diff).toFixed(2)}</span></div>` : r === home ? `<div class="d">הרשת שלך</div>` : ""}</div></div>`;
+  }).join("");
+  // split basket
+  let split = 0, ok = true;
+  for (const it of S.list) { const ps = selected.map(b => linePrice(b.store.file, it.k, it.q)).filter(Boolean).map(x => x.total); if (ps.length) split += Math.min(...ps); else ok = false; }
+  $("splitNote").innerHTML = ok && S.list.length > 1 && best.t - split > 0.5 ? `💡 אם קונים כל מוצר בסניף הכי זול שלו: ${money(split)}, עוד ${money(best.t - split)} חיסכון, אבל צריך לעבור בכמה סופרים.` : "";
+}
+function openBranch(file) {
+  const b = selected.find(x => x.store.file === file); if (!b) return;
+  const h = homeBranch && homeBranch !== b ? homeBranch : null;
+  let html = `<h3>${esc(b.store.chainName)} · ${esc(b.store.name)}</h3><div class="note">${esc(b.store.address)}, ${esc(b.store.city)} · ${b.dist.toFixed(1)} ק"מ
+    · <a href="https://waze.com/ul?ll=${b.store.ll[0]},${b.store.ll[1]}&navigate=yes">ניווט ב-Waze</a></div>
+    <table><tr><th>מוצר</th><th>כמות</th><th>כאן</th>${h ? `<th>${esc(h.store.chainName)}</th>` : ""}</tr>`;
+  let t = 0, th = 0;
+  for (const it of S.list) {
+    const f = itemInfo(it.k), lp = linePrice(file, it.k, it.q), lh = h && linePrice(h.store.file, it.k, it.q);
+    if (lp) t += lp.total; if (lh) th += lh.total;
+    html += `<tr><td>${esc(f.n)}${lp && lp.promo ? `<div class="promo">🏷️ ${esc(lp.promo[2])}${lp.promo[3] ? " (מועדון)" : ""}</div>` : lp && lp.hint ? `<div class="promo">💡 ${esc(lp.hint[2])} (מ-${lp.hint[1]} יח')</div>` : ""}</td><td>${it.q}</td>
+      <td class="num">${lp ? money(lp.total) : "—"}</td>${h ? `<td class="num">${lh ? money(lh.total) : "—"}</td>` : ""}</tr>`;
+  }
+  html += `<tr><td><b>סה"כ</b></td><td></td><td class="num"><b>${money(t)}</b></td>${h ? `<td class="num"><b>${money(th)}</b></td>` : ""}</tr></table>`;
+  showSheet(html);
+}
+
+// ---------------------------------------------------------------- render: deals
+function renderDeals() {
+  const mine = [];
+  for (const it of S.list) for (const b of selected) {
+    const d = PRICES[b.store.file]; const m = d && d.m[it.k];
+    if (m && (!m[3] || S.club)) mine.push({ k: it.k, b, p: d.p[it.k], m });
+  }
+  mine.sort((a, b) => (a.m[0] / a.p) - (b.m[0] / b.p));
+  $("dealsMine").innerHTML = mine.length ? mine.map(dealHTML).join("") : `<div class="empty">אין כרגע מבצעים על מוצרים מהרשימה שלך בסניפים הקרובים.</div>`;
+  const top = [];
+  if (homeBranch && CAT) {
+    const d = PRICES[homeBranch.store.file];
+    for (const [k, m] of Object.entries(d ? d.m : {})) {
+      if (m[3] && !S.club) continue;
+      const c = CAT[k]; if (!c || c[4] < 3) continue;
+      top.push({ k, b: homeBranch, p: d.p[k], m });
+    }
+    top.sort((a, b) => (a.m[0] / a.p) - (b.m[0] / b.p));
+  }
+  $("dealsTop").innerHTML = top.length ? top.slice(0, 40).map(dealHTML).join("") : `<div class="empty">אין נתונים.</div>`;
+}
+function dealHTML(x) {
+  const f = itemInfo(x.k), pct = Math.round((1 - x.m[0] / x.p) * 100), inList = S.list.some(i => i.k === x.k);
+  return `<div class="deal"><div class="t"><div><b>${esc(f.n)}</b></div><div class="promo">${esc(x.m[2])}${x.m[3] ? " · מועדון" : ""}${x.m[1] > 1 ? ` · מ-${x.m[1]} יח'` : ""}</div>
+    <div class="note">${esc(x.b.store.chainName)} ${esc(x.b.store.name)}</div></div>
+    <div style="text-align:left"><div class="was">${money(x.p)}</div><div class="now">${money(x.m[0])}</div><div class="note" dir="ltr">−${pct}%</div></div>
+    ${inList ? "" : `<button class="plus" data-add="${esc(x.k)}" style="width:36px;height:36px;border-radius:50%;padding:0">+</button>`}</div>`;
+}
+
+// ---------------------------------------------------------------- render: settings
+function renderSettings(withD) {
+  $("radius").value = S.radius; $("radiusVal").textContent = S.radius + ' ק"מ';
+  $("clubToggle").checked = S.club;
+  const chains = [...new Map(STORES.map(s => [s.chain, s.chainName])).entries()];
+  $("chainToggles").innerHTML = chains.map(([k, n]) => `<label><input type="checkbox" data-c="${k}" ${S.off.includes(k) ? "" : "checked"}> ${esc(n)}</label>`).join("");
+  const near = (withD || []).filter(x => x.dist <= Math.max(S.radius, 3));
+  $("homeStore").innerHTML = (withD || []).slice(0, 40).map(x => `<option value="${esc(x.store.file)}" ${x.store.file === S.homeStore ? "selected" : ""}>${esc(x.store.chainName)} · ${esc(x.store.name)} (${x.dist.toFixed(1)} ק"מ)</option>`).join("") || "<option>הגדר מיקום קודם</option>";
+  $("nearList").innerHTML = near.length ? near.map(x => `${esc(x.store.chainName)} ${esc(x.store.name)} – ${x.dist.toFixed(1)} ק"מ${x.store.stale ? " (מחירים מאתמול)" : ""}`).join("<br>") : "אין";
+  $("locLabel").textContent = S.home ? "📍 " + S.home.label : "📍 לא הוגדר מיקום";
+  if (META) {
+    const u = new Date(META.updated);
+    const bad = (META.chains || []).filter(c => c.error || (c.failed && !c.ok)).map(c => c.name);
+    $("dataInfo").innerHTML = `מחירים עודכנו: ${u.toLocaleString("he-IL", { dateStyle: "short", timeStyle: "short" })}${bad.length ? `<br>לא התעדכנו הפעם: ${esc(bad.join(", "))}` : ""}<br>מקור: קבצי שקיפות המחירים שהרשתות מפרסמות לפי חוק.`;
+  }
+}
+
+// ---------------------------------------------------------------- search
+let st;
+$("q").addEventListener("input", () => { clearTimeout(st); st = setTimeout(search, 150); });
+async function search() {
+  const q = $("q").value.trim().toLowerCase();
+  if (q.length < 2) { $("results").innerHTML = ""; return; }
+  await loadCatalog();
+  const toks = q.split(/\s+/), hits = [];
+  for (const x of CATARR) { if (toks.every(t => x.s.includes(t))) { hits.push(x); if (hits.length > 400) break; } }
+  const avail = x => selected.reduce((n, b) => n + (PRICES[b.store.file] && PRICES[b.store.file].p[x.k] != null ? 1 : 0), 0);
+  const scored = hits.map(x => ({ x, a: avail(x), st: x.s.startsWith(toks[0]) ? 1 : 0 }))
+    .sort((a, b) => b.a - a.a || b.st - a.st || b.x.c - a.x.c).slice(0, 40);
+  $("results").innerHTML = scored.length ? scored.map(({ x, a }) => {
+    const ps = selected.map(b => PRICES[b.store.file] && PRICES[b.store.file].p[x.k]).filter(v => v != null);
+    return `<div class="res" data-add="${esc(x.k)}"><div class="t"><div class="n">${esc(x.n)}</div><div class="s">${esc([x.b, x.sz].filter(Boolean).join(" · "))}${ps.length ? ` · מ-${money(Math.min(...ps))} · ב-${a} סניפים קרובים` : " · לא בסניפים הקרובים"}</div></div><button class="plus">+</button></div>`;
+  }).join("") : `<div class="res"><div class="t muted">לא נמצא. נסה מילה אחרת.</div></div>`;
+}
+function addItem(k) {
+  const f = itemInfo(k), ex = S.list.find(i => i.k === k);
+  if (ex) ex.q = +(ex.q + (f.w ? 0.5 : 1)).toFixed(2); else S.list.push({ k, q: 1 });
+  S.recent = [k, ...S.recent.filter(x => x !== k)].slice(0, 40);
+  save(); toast("נוסף: " + f.n); renderAll();
+}
+
+// ---------------------------------------------------------------- events
+document.addEventListener("click", e => {
+  const add = e.target.closest("[data-add]"); if (add) { addItem(add.dataset.add); return; }
+  const go = e.target.closest("[data-go]"); if (go) { tab(go.dataset.go); return; }
+  const sc = e.target.closest(".sc"); if (sc) { openBranch(sc.dataset.f); return; }
+  const qb = e.target.closest(".item [data-a]");
+  if (qb) {
+    const i = +qb.closest(".item").dataset.i, it = S.list[i], step = itemInfo(it.k).w ? 0.5 : 1;
+    if (qb.dataset.a === "+") it.q = +(it.q + step).toFixed(2);
+    else if (it.q <= step) S.list.splice(i, 1); else it.q = +(it.q - step).toFixed(2);
+    save(); renderAll();
+  }
+});
+$("nav").addEventListener("click", e => { const b = e.target.closest("button"); if (b) tab(b.dataset.tab); });
+function tab(name) {
+  document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.id === "tab-" + name));
+  document.querySelectorAll("nav button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+  window.scrollTo(0, 0);
+}
+$("clearBtn").onclick = () => { if (S.list.length && confirm("למחוק את כל הרשימה?")) { S.list = []; save(); renderAll(); } };
+$("shareBtn").onclick = async () => {
+  const txt = "רשימת קניות:\n" + S.list.map(i => `• ${itemInfo(i.k).n}${i.q !== 1 ? " ×" + i.q : ""}`).join("\n");
+  try { if (navigator.share) await navigator.share({ text: txt }); else { await navigator.clipboard.writeText(txt); toast("הועתק"); } } catch (e) { }
+};
+$("radius").oninput = e => { S.radius = +e.target.value; $("radiusVal").textContent = S.radius + ' ק"מ'; };
+$("radius").onchange = () => { save(); refresh(); };
+$("clubToggle").onchange = e => { S.club = e.target.checked; save(); renderAll(); };
+$("chainToggles").onchange = e => { const c = e.target.dataset.c; S.off = e.target.checked ? S.off.filter(x => x !== c) : [...S.off, c]; save(); refresh(); };
+$("homeStore").onchange = e => { S.homeStore = e.target.value; save(); refresh(); };
+$("addrBtn").onclick = async () => {
+  const q = $("addr").value.trim(); if (!q) return;
+  $("addrMsg").textContent = "מחפש...";
+  try {
+    const r = await fetch("https://nominatim.openstreetmap.org/search?" + new URLSearchParams({ q, format: "json", limit: 1, countrycodes: "il", "accept-language": "he" }));
+    const js = await r.json();
+    if (!js.length) { $("addrMsg").textContent = "לא מצאתי את הכתובת. נסה לכתוב גם את העיר."; return; }
+    setHome(+js[0].lat, +js[0].lon, q);
+  } catch (e) { $("addrMsg").textContent = "שגיאה בחיפוש הכתובת. בדוק חיבור לאינטרנט."; }
+};
+$("gpsBtn").onclick = () => {
+  if (!navigator.geolocation) return toast("המכשיר לא תומך במיקום");
+  $("addrMsg").textContent = "מאתר מיקום...";
+  navigator.geolocation.getCurrentPosition(p => setHome(p.coords.latitude, p.coords.longitude, "המיקום הנוכחי"),
+    () => { $("addrMsg").textContent = "לא התקבלה הרשאת מיקום."; }, { enableHighAccuracy: true, timeout: 15000 });
+};
+function setHome(lat, lon, label) {
+  const changed = S.home && dist([S.home.lat, S.home.lon], [lat, lon]) > 0.3;
+  S.home = { lat, lon, label }; if (changed || !S.homeStore) S.homeStore = null;
+  save(); $("addrMsg").textContent = "המיקום עודכן ✓"; refresh();
+}
+function showSheet(html) { $("sheetContent").innerHTML = html; $("sheet").hidden = false; }
+$("sheetClose").onclick = () => $("sheet").hidden = true;
+$("sheet").onclick = e => { if (e.target.id === "sheet") $("sheet").hidden = true; };
+
+// ---------------------------------------------------------------- boot
+function renderAll() { renderList(); renderCompare(); renderDeals(); if ($("q").value) search(); }
+async function refresh() {
+  const withD = pickBranches() || [];
+  await loadPrices(selected.map(b => b.store.file));
+  renderSettings(withD); renderAll();
+}
+(async () => {
+  try { await loadBase(); }
+  catch (e) { $("list").innerHTML = `<div class="empty">לא הצלחתי לטעון נתוני מחירים. בדוק חיבור לאינטרנט ונסה שוב.</div>`; return; }
+  const age = (Date.now() - new Date(META.updated)) / 36e5;
+  if (age > 36) $("tab-list").insertAdjacentHTML("afterbegin", `<div class="stale">⚠️ המחירים עודכנו לפני ${Math.round(age / 24)} ימים. ייתכן שחלק מהמבצעים השתנו.</div>`);
+  loadCatalog().then(renderAll);
+  if (!S.home) { tab("settings"); $("addrMsg").textContent = "ברוך הבא! הגדר כתובת כדי שנמצא את הסניפים הקרובים אליך."; }
+  await refresh();
+})();
+if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(() => { });

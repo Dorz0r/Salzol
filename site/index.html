@@ -1,0 +1,89 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="סל זול">
+<meta name="theme-color" content="#1f3a5f">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<title>סל זול</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header id="top">
+  <div class="brand">🛒 סל זול</div>
+  <div class="loc" id="locLabel"></div>
+</header>
+
+<main>
+  <!-- LIST -->
+  <section id="tab-list" class="tab active">
+    <div class="searchbox">
+      <input type="search" id="q" placeholder="חפש מוצר להוספה: חלב, במבה, עגבניה..." autocomplete="off" enterkeyhint="search">
+      <div id="results"></div>
+    </div>
+    <div class="listhead"><h2>הרשימה שלי <span id="listCount" class="muted"></span></h2>
+      <div><button class="ghost" id="shareBtn">שיתוף</button><button class="ghost" id="clearBtn">ניקוי</button></div></div>
+    <div id="list"></div>
+    <div id="miniSummary"></div>
+  </section>
+
+  <!-- COMPARE -->
+  <section id="tab-compare" class="tab">
+    <div id="compareHead"></div>
+    <div id="compare"></div>
+    <div id="splitNote" class="note"></div>
+  </section>
+
+  <!-- DEALS -->
+  <section id="tab-deals" class="tab">
+    <h2>מבצעים על מוצרים מהרשימה שלך</h2>
+    <div id="dealsMine"></div>
+    <h2 style="margin-top:22px">מבצעים חזקים בסופר שלי</h2>
+    <div id="dealsTop"></div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="tab-settings" class="tab">
+    <div class="card">
+      <h3>המיקום שלי</h3>
+      <div class="row2"><input id="addr" placeholder="כתובת, למשל: רוטשילד 1 תל אביב"><button id="addrBtn">עדכן</button></div>
+      <button class="ghost" id="gpsBtn">📍 השתמש במיקום הנוכחי</button>
+      <div id="addrMsg" class="note"></div>
+      <label class="lbl">מרחק מקסימלי לסניף: <b id="radiusVal"></b></label>
+      <input type="range" id="radius" min="0.5" max="10" step="0.5">
+    </div>
+    <div class="card">
+      <h3>הסופר הקבוע שלי</h3>
+      <select id="homeStore"></select>
+      <div class="note">ההשוואה מראה כמה תחסוך לעומת הסופר הזה.</div>
+    </div>
+    <div class="card">
+      <h3>רשתות בהשוואה</h3>
+      <div id="chainToggles" class="toggles"></div>
+      <label class="chk"><input type="checkbox" id="clubToggle"> כלול מבצעי מועדון (צריך כרטיס מועדון)</label>
+    </div>
+    <div class="card">
+      <h3>סניפים קרובים</h3>
+      <div id="nearList" class="note"></div>
+    </div>
+    <div class="note" id="dataInfo"></div>
+  </section>
+</main>
+
+<nav id="nav">
+  <button data-tab="list" class="active"><span>📝</span>רשימה</button>
+  <button data-tab="compare"><span>⚖️</span>השוואה</button>
+  <button data-tab="deals"><span>🏷️</span>מבצעים</button>
+  <button data-tab="settings"><span>⚙️</span>הגדרות</button>
+</nav>
+
+<div id="sheet" class="sheet" hidden><div class="sheet-body"><button class="close" id="sheetClose">✕</button><div id="sheetContent"></div></div></div>
+<div id="toast"></div>
+<script src="app.js"></script>
+</body>
+</html>
