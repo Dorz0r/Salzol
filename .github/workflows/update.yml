@@ -26,7 +26,8 @@ jobs:
       - name: Download prices & promos
         run: |
           PREV="https://${GITHUB_REPOSITORY_OWNER}.github.io/${GITHUB_REPOSITORY#*/}/data"
-          python build_data.py --out _site/data --prev "$PREV"
+          git fetch --depth 1 origin extra-data 2>/dev/null && mkdir -p _extra && git archive FETCH_HEAD | tar -x -C _extra || echo "no extra-data branch"
+          python build_data.py --out _site/data --prev "$PREV" --extra _extra/data
       - run: cp -r site/* _site/
       - name: Save geocode cache (also keeps the schedule alive)
         run: |

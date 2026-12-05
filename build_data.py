@@ -334,12 +334,48 @@ async def do_chain(key, ch, cfg, work, out, cache, prev):
     return status, results
 
 
+def merge_extra(extra, out, stores, catalog, statuses):
+    """merge branches downloaded on the home PC (chains that block servers abroad)"""
+    try:
+        meta = json.load(open(os.path.join(extra, "meta.json"), encoding="utf-8"))
+        age = dt.datetime.now(dt.timezone.utc) - dt.datetime.fromisoformat(meta["updated"])
+        if age > dt.timedelta(hours=60):
+            log(f"extra data is {age} old - ignored")
+            return
+        ex_st = json.load(open(os.path.join(extra, "stores.json"), encoding="utf-8"))
+        ex_cat = json.load(open(os.path.join(extra, "catalog.json"), encoding="utf-8"))
+    except Exception as e:
+        log(f"no extra data: {e}")
+        return
+    have = {s["file"] for s in stores}
+    n = 0
+    for rec in ex_st:
+        src = os.path.join(extra, "s", rec["file"])
+        if rec["file"] in have or not os.path.exists(src):
+            continue
+        shutil.copy(src, os.path.join(out, "s", rec["file"]))
+        stores.append(rec)
+        n += 1
+    for k, v in ex_cat.items():
+        c = catalog.get(k)
+        if c is None:
+            catalog[k] = v
+        else:
+            c[4] += v[4]
+    for st in meta.get("chains", []):
+        st["via"] = "pc"
+        statuses.append(st)
+    log(f"merged {n} branches from home PC data ({meta['updated']})")
+
+
 async def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=os.path.join(HERE, "site", "data"))
     ap.add_argument("--config", default=os.path.join(HERE, "config.json"))
     ap.add_argument("--prev", default=None)
     ap.add_argument("--only", default=None, help="comma separated chain keys")
+    ap.add_argument("--force", action="store_true", help="run --only chains even if disabled in config (used on the home PC)")
+    ap.add_argument("--extra", default=None, help="folder with data built elsewhere (home PC) to merge in")
     a = ap.parse_args()
     with open(a.config, encoding="utf-8") as f:
         cfg = json.load(f)
@@ -348,7 +384,7 @@ async def main():
     cache_path = os.path.join(HERE, "geocache.json")
     cache = json.load(open(cache_path, encoding="utf-8")) if os.path.exists(cache_path) else {}
 
-    chains = {k: v for k, v in cfg["chains"].items() if v.get("enabled", True)
+    chains = {k: v for k, v in cfg["chains"].items() if (v.get("enabled", True) or a.force)
               and (not a.only or k in a.only.split(","))}
     sem = asyncio.Semaphore(4)
 
@@ -385,6 +421,8 @@ async def main():
         if prev_cat:
             for k, v in prev_cat.items():
                 catalog.setdefault(k, v)
+    if a.extra:
+        merge_extra(a.extra, out, stores, catalog, statuses)
     if not stores:
         log("nothing downloaded")
         sys.exit(1)
