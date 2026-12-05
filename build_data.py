@@ -173,7 +173,11 @@ def parse_promos(path, prices):
         clubs = {re.split(r"\s|-", (c.text or "").strip() or "0")[0] for c in el.iter() if local(c.tag) == "clubid"}
         is_club = 1 if clubs and "0" not in clubs else 0
         text = clean(d.get("promotiondescription"))
-        if "קופון" in text:
+        # skip coupons, junk and promos that need a minimum basket ("מעל 200")
+        if "קופון" in text or "|" in text or re.search(r"מעל\s*\d", text):
+            continue
+        mpa = max([fnum(c.text) or 0 for c in el.iter() if local(c.tag) == "minpurchaseamount"] or [0])
+        if mpa > 0:
             continue
         # item-level fields (newer format: PromotionItem/{ItemCode,MinQty,DiscountedPrice,DiscountRate})
         for rec in el.iter():
@@ -298,8 +302,10 @@ async def do_chain(key, ch, cfg, work, out, cache, prev):
             if not pf:
                 raise RuntimeError("no PriceFull file")
             prices = parse_prices(pf)
-            if len(prices) < 50:
-                raise RuntimeError(f"only {len(prices)} items")
+            if len(prices) < cfg.get("min_items_per_store", 2000):
+                # pharmacies / kiosks inside the chain (e.g. Shufersal BE) are not supermarkets
+                log(f"{name} #{s['id']} skipped: only {len(prices)} items")
+                continue
             promos = parse_promos(mf, prices) if mf else {}
             payload = {"p": {}, "m": {}}
             for code, it in prices.items():
