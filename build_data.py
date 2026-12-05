@@ -164,32 +164,39 @@ def parse_promos(path, prices):
         if local(el.tag) != "promotion":
             continue
         d = flat(el)
-        start, end = parse_date(d.get("promotionstartdate")), parse_date(d.get("promotionenddate"))
+        start = parse_date(d.get("promotionstartdate") or d.get("promotionstartdatetime"))
+        end = parse_date(d.get("promotionenddate") or d.get("promotionenddatetime"))
         if (start and start > today) or (end and end < today):
             continue
-        if (d.get("additionaliscoupon") or d.get("additioniscoupon") or "0") == "1":
+        if (d.get("additionaliscoupon") or d.get("additioniscoupon") or "0").strip() == "1":
             continue
-        clubs = {(c.text or "").strip() for c in el.iter() if local(c.tag) == "clubid"}
-        is_club = 1 if clubs and not (clubs & {"0", ""}) else 0
-        disc = fnum(d.get("discountedprice"))
-        if not disc or disc <= 0:
-            continue
-        mq = fnum(d.get("minqty")) or 1
-        mq = max(1, int(round(mq))) if mq >= 1 else 1
+        clubs = {re.split(r"\s|-", (c.text or "").strip() or "0")[0] for c in el.iter() if local(c.tag) == "clubid"}
+        is_club = 1 if clubs and "0" not in clubs else 0
         text = clean(d.get("promotiondescription"))
-        for c in el.iter():
-            if local(c.tag) != "itemcode":
+        if "קופון" in text:
+            continue
+        # item-level fields (newer format: PromotionItem/{ItemCode,MinQty,DiscountedPrice,DiscountRate})
+        for rec in el.iter():
+            if not any(local(c.tag) == "itemcode" for c in rec):
                 continue
-            code = (c.text or "").strip().lstrip("0")
+            r = flat(rec)
+            code = r.get("itemcode", "").strip().lstrip("0")
             it = prices.get(code)
             if not it:
                 continue
             p = it["price"]
-            unit = (disc / mq if disc >= p else disc) if mq > 1 else disc
-            if not (0.15 * p <= unit < p - 0.005):
+            disc = fnum(r.get("discountedprice") or d.get("discountedprice"))
+            rate = fnum(r.get("discountrate") or d.get("discountrate"))
+            mq = fnum(r.get("minqty") or d.get("minqty")) or 1
+            mq = max(1, int(round(mq))) if mq >= 1 else 1
+            unit = None
+            if disc and disc > 0:
+                unit = (disc / mq if disc >= p else disc) if mq > 1 else disc
+            elif rate and 0 < rate < 100:
+                unit = p * (1 - rate / 100)
+            if unit is None or not (0.15 * p <= unit < p - 0.005):
                 continue
             cur = best.get(code)
-            # prefer public promos over club promos at equal price
             if cur is None or (unit, is_club) < (cur[0], cur[3]):
                 best[code] = (round(unit, 2), mq, text, is_club)
     return best
@@ -217,9 +224,11 @@ def geocode(q, cache):
 
 
 def store_coords(s, city_name, cache):
-    addr = re.sub(r"\b(סניף|קניון|מרכז מסחרי)\b", " ", s["address"])
-    for q in (f"{addr}, {city_name}", f"{s['name']}, {city_name}"):
-        if q.strip(", ") and len(q) > len(city_name) + 3:
+    addr = s["address"] if s["address"].lower() not in ("unknown", "", "0") else ""
+    addr = re.sub(r"\b(סניף|קניון|מרכז מסחרי)\b", " ", addr).strip()
+    name = re.sub(r"(תל אביב|ת\"א|רמת גן|גבעתיים|חולון|בת ים|בני ברק)", " ", s["name"]).strip(" -")
+    for q in (f"{addr}, {city_name}" if addr else "", f"{name}, {city_name}" if name else ""):
+        if q and len(q) > len(city_name) + 3:
             c = geocode(q, cache)
             if c:
                 return c
@@ -230,9 +239,12 @@ def store_coords(s, city_name, cache):
 def in_region(store, region):
     """region: {city name or CBS code: display name}"""
     # match on the city field; fall back to address/name only when the chain leaves city empty
-    txt = store["city"] if store["city"].strip() else f"{store['address']} | {store['name']}"
+    city = store["city"].strip()
+    if city.isdigit() and city not in region:
+        city = ""
+    txt = city if city else f"{store['address']} | {store['name']}"
     for key, disp in region.items():
-        if store["city"].strip() == key or (not key.isdigit() and key in txt):
+        if city == key or (not key.isdigit() and key in txt):
             return disp
     return None
 
@@ -275,7 +287,10 @@ async def do_chain(key, ch, cfg, work, out, cache, prev):
         fname = f"{key}_{s['id']}.json"
         rec = {"chain": key, "chainName": name, "id": s["id"], "name": s["name"],
                "city": s["city_name"], "address": s["address"], "file": fname}
-        rec["ll"] = store_coords(s, s["city_name"], cache)
+        ov = cfg.get("store_overrides", {}).get(f"{key}_{s['id']}", {})
+        if ov.get("address"):
+            s["address"] = ov["address"]; rec["address"] = ov["address"]
+        rec["ll"] = ov.get("ll") or store_coords(s, s["city_name"], cache)
         try:
             files = await download(key, os.path.join(work, key, "p", s["id"]),
                                    ["PRICE_FULL_FILE", "PROMO_FULL_FILE"], s["id"], timeout=420)

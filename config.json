@@ -1,22 +1,71 @@
 {
   "region": {
-    "תל אביב": "תל אביב-יפו", "יפו": "תל אביב-יפו", "5000": "תל אביב-יפו",
-    "רמת גן": "רמת גן", "8600": "רמת גן",
-    "גבעתיים": "גבעתיים", "6300": "גבעתיים",
-    "בני ברק": "בני ברק", "6100": "בני ברק",
-    "חולון": "חולון", "6600": "חולון",
-    "בת ים": "בת ים", "6200": "בת ים"
+    "תל אביב": "תל אביב-יפו",
+    "יפו": "תל אביב-יפו",
+    "5000": "תל אביב-יפו",
+    "רמת גן": "רמת גן",
+    "8600": "רמת גן",
+    "גבעתיים": "גבעתיים",
+    "6300": "גבעתיים",
+    "בני ברק": "בני ברק",
+    "6100": "בני ברק",
+    "חולון": "חולון",
+    "6600": "חולון",
+    "בת ים": "בת ים",
+    "6200": "בת ים",
+    "ת\"א": "תל אביב-יפו",
+    "יד אליהו": "תל אביב-יפו"
   },
-  "max_stores_per_chain": 40,
+  "max_stores_per_chain": 80,
   "chains": {
-    "SHUFERSAL": {"name": "שופרסל", "subchain_exclude": "^BE|\\bBE\\b|ניו פארם"},
-    "RAMI_LEVY": {"name": "רמי לוי"},
-    "YOHANANOF": {"name": "יוחננוף"},
-    "VICTORY_NEW_SOURCE": {"name": "ויקטורי"},
-    "OSHER_AD": {"name": "אושר עד"},
-    "HAZI_HINAM": {"name": "חצי חינם"},
-    "TIV_TAAM": {"name": "טיב טעם"},
-    "YAYNO_BITAN_AND_CARREFOUR": {"name": "קרפור"},
-    "MAHSANI_ASHUK_NEW_SOURCE": {"name": "מחסני השוק"}
+    "SHUFERSAL": {
+      "name": "שופרסל",
+      "subchain_exclude": "^BE|\\bBE\\b|ניו פארם"
+    },
+    "RAMI_LEVY": {
+      "name": "רמי לוי"
+    },
+    "YOHANANOF": {
+      "name": "יוחננוף"
+    },
+    "VICTORY_NEW_SOURCE": {
+      "name": "ויקטורי",
+      "enabled": false
+    },
+    "OSHER_AD": {
+      "name": "אושר עד"
+    },
+    "HAZI_HINAM": {
+      "name": "חצי חינם",
+      "enabled": false
+    },
+    "TIV_TAAM": {
+      "name": "טיב טעם"
+    },
+    "YAYNO_BITAN_AND_CARREFOUR": {
+      "name": "קרפור",
+      "enabled": false
+    },
+    "MAHSANI_ASHUK_NEW_SOURCE": {
+      "name": "מחסני השוק",
+      "enabled": false
+    }
+  },
+  "store_overrides": {
+    "YOHANANOF_32": {
+      "address": "שדרות בן צבי"
+    },
+    "YOHANANOF_35": {
+      "address": "נחלת יצחק"
+    },
+    "YOHANANOF_73": {
+      "address": "המרכבה"
+    },
+    "YOHANANOF_54": {
+      "address": "אחד העם"
+    },
+    "YOHANANOF_29": {
+      "address": "בת ים"
+    }
   }
 }
