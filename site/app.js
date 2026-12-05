@@ -43,11 +43,13 @@ function pickBranches() {
   // home store: saved choice, else nearest branch of the default chain
   homeBranch = withD.find(x => x.store.file === S.homeStore) || withD.find(x => x.store.chain === DEFAULT_HOME_CHAIN) || null;
   if (homeBranch && !S.homeStore) { S.homeStore = homeBranch.store.file; save(); }
-  const seen = new Set();
-  if (homeBranch && !S.off.includes(homeBranch.store.chain)) { selected.push(homeBranch); seen.add(homeBranch.store.chain); }
+  // up to 3 nearest branches per chain inside the radius; the cheapest of them is picked per list
+  const per = {};
+  if (homeBranch) selected.push(homeBranch);
   for (const x of withD) {
-    if (x.dist > S.radius || seen.has(x.store.chain) || S.off.includes(x.store.chain)) continue;
-    seen.add(x.store.chain); selected.push(x);
+    if (x.dist > S.radius || S.off.includes(x.store.chain) || x === homeBranch) continue;
+    per[x.store.chain] = (per[x.store.chain] || 0) + 1;
+    if (per[x.store.chain] <= 3) selected.push(x);
   }
   return withD;
 }
@@ -63,12 +65,27 @@ function linePrice(file, k, q) {
   }
   return { total: q * p, base: q * p, promo: null, hint: m && (!m[3] || S.club) ? m : null };
 }
+function evalBranch(b) {
+  let t = 0, miss = [], promos = 0;
+  for (const it of S.list) { const lp = linePrice(b.store.file, it.k, it.q); if (lp) { t += lp.total; if (lp.promo) promos++; } else miss.push(it.k); }
+  return { b, t, miss, promos };
+}
 function compute() {
-  const rows = selected.map(b => {
-    let t = 0, miss = [], promos = 0;
-    for (const it of S.list) { const lp = linePrice(b.store.file, it.k, it.q); if (lp) { t += lp.total; if (lp.promo) promos++; } else miss.push(it.k); }
-    return { b, t, miss, promos };
-  });
+  // one row per chain: its best branch nearby (+ the home branch always as its own row)
+  const best = {};
+  let homeRow = null;
+  for (const b of selected) {
+    const r = evalBranch(b);
+    if (b === homeBranch) { homeRow = r; continue; }
+    const c = b.store.chain, cur = best[c];
+    if (!cur || r.miss.length < cur.miss.length || (r.miss.length === cur.miss.length && r.t < cur.t)) best[c] = r;
+  }
+  const rows = Object.values(best);
+  if (homeRow) {
+    const same = best[homeBranch.store.chain];
+    if (same && (same.miss.length > homeRow.miss.length || (same.miss.length === homeRow.miss.length && same.t >= homeRow.t))) rows.splice(rows.indexOf(same), 1);
+    rows.push(homeRow);
+  }
   rows.sort((a, b) => a.miss.length - b.miss.length || a.t - b.t);
   return rows;
 }
@@ -144,7 +161,10 @@ function renderDeals() {
     const d = PRICES[b.store.file]; const m = d && d.m[it.k];
     if (m && (!m[3] || S.club)) mine.push({ k: it.k, b, p: d.p[it.k], m });
   }
+  const seenD = new Set();
   mine.sort((a, b) => (a.m[0] / a.p) - (b.m[0] / b.p));
+  const mineU = mine.filter(x => { const id = x.k + "|" + x.b.store.chain; if (seenD.has(id)) return false; seenD.add(id); return true; });
+  mine.length = 0; mine.push(...mineU);
   $("dealsMine").innerHTML = mine.length ? mine.map(dealHTML).join("") : `<div class="empty">אין כרגע מבצעים על מוצרים מהרשימה שלך בסניפים הקרובים.</div>`;
   const top = [];
   if (homeBranch && CAT) {
@@ -191,10 +211,17 @@ async function search() {
   if (q.length < 2) { $("results").innerHTML = ""; return; }
   await loadCatalog();
   const toks = q.split(/\s+/), hits = [];
-  for (const x of CATARR) { if (toks.every(t => x.s.includes(t))) { hits.push(x); if (hits.length > 400) break; } }
+  for (const x of CATARR) { if (toks.every(t => x.s.includes(t))) { hits.push(x); if (hits.length > 1500) break; } }
   const avail = x => selected.reduce((n, b) => n + (PRICES[b.store.file] && PRICES[b.store.file].p[x.k] != null ? 1 : 0), 0);
-  const scored = hits.map(x => ({ x, a: avail(x), st: x.s.startsWith(toks[0]) ? 1 : 0 }))
-    .sort((a, b) => b.a - a.a || b.st - a.st || b.x.c - a.x.c).slice(0, 40);
+  const score = x => {
+    const a = avail(x), w = x.s.split(/[\s\d*.,/"'-]+/);
+    let sc = Math.min(a, 4) * 2;                                   // sold nearby
+    if (x.s.startsWith(toks[0])) sc += 4;                          // name starts with the query
+    if (toks.every(t => w.some(z => z.startsWith(t)))) sc += 2;   // whole-word match
+    if (x.w) sc += 1;                                              // fresh produce sold by weight
+    return sc + Math.min(x.c, 20) / 10 - x.n.length / 60;
+  };
+  const scored = hits.map(x => ({ x, a: avail(x), sc: score(x) })).sort((a, b) => b.sc - a.sc).slice(0, 40);
   $("results").innerHTML = scored.length ? scored.map(({ x, a }) => {
     const ps = selected.map(b => PRICES[b.store.file] && PRICES[b.store.file].p[x.k]).filter(v => v != null);
     return `<div class="res" data-add="${esc(x.k)}"><div class="t"><div class="n">${esc(x.n)}</div><div class="s">${esc([x.b, x.sz].filter(Boolean).join(" · "))}${ps.length ? ` · מ-${money(Math.min(...ps))} · ב-${a} סניפים קרובים` : " · לא בסניפים הקרובים"}</div></div><button class="plus">+</button></div>`;

@@ -244,7 +244,7 @@ def in_region(store, region):
         city = ""
     txt = city if city else f"{store['address']} | {store['name']}"
     for key, disp in region.items():
-        if city == key or (not key.isdigit() and key in txt):
+        if city == key or (not key.isdigit() and re.search(r"(?<![\u05D0-\u05EA])" + re.escape(key) + r"(?![\u05D0-\u05EA])", txt)):
             return disp
     return None
 
