@@ -135,18 +135,21 @@ function compute() {
 // ---------------------------------------------------------------- render: list
 const cleanBrand = b => /^(לא ידוע|כללי|---|-+|unknown|0)?$/i.test(String(b || "").trim()) ? "" : b;
 function itemInfo(k) { const v = CAT && CAT[k]; return v ? { n: v[0], b: cleanBrand(v[1]), sz: v[2], w: v[3] } : { n: k.replace(/^n:/, ""), b: "", sz: "", w: 0 }; }
+// small product photo by barcode (Rami Levy CDN); a cart placeholder shows when there is none
+const thumb = k => `<span class="thw">${/^\d{8,}$/.test(k) ? `<img class="th" loading="lazy" alt="" src="https://img.rami-levy.co.il/product/${k}/small.jpg">` : ""}</span>`;
+document.addEventListener("error", e => { if (e.target.classList && e.target.classList.contains("th")) e.target.remove(); }, true);
 function renderList() {
   $("listCount").textContent = S.list.length ? `(${S.list.length})` : "";
   if (!S.list.length) {
     $("list").innerHTML = `<div class="empty">הרשימה ריקה.<br>חפש מוצר למעלה ולחץ + כדי להוסיף.${S.recent.length ? "<br><br>נקנו לאחרונה:" : ""}</div>` +
-      S.recent.slice(0, 12).map(k => `<div class="res" data-add="${esc(k)}"><div class="t"><div class="n">${esc(itemInfo(k).n)}</div></div><button class="plus">+</button></div>`).join("");
+      S.recent.slice(0, 12).map(k => `<div class="res" data-add="${esc(k)}">${thumb(k)}<div class="t"><div class="n">${esc(itemInfo(k).n)}</div></div><button class="plus">+</button></div>`).join("");
   } else {
     $("list").innerHTML = S.list.map((it, i) => {
       const f = itemInfo(it.k);
       const ps = selected.map(b => linePrice(b.store.file, it.k, 1)).filter(Boolean).map(x => x.base);
       const range = ps.length ? (ps.length > 1 && Math.max(...ps) > Math.min(...ps) ? `${money(Math.min(...ps))} עד ${money(Math.max(...ps))}` : money(ps[0])) : "לא נמצא בסניפים הקרובים";
-      return `<div class="item" data-i="${i}"><div class="t"><div class="n">${esc(f.n)}</div><div class="s">${esc([f.b, f.sz].filter(Boolean).join(" · "))}${f.w ? " · לק\"ג" : ""} · ${range}</div></div>
-        <div class="qty"><button data-a="-">${it.q <= (f.w ? 0.5 : 1) ? "🗑" : "−"}</button><span>${it.q}</span><button data-a="+">+</button></div></div>`;
+      return `<div class="item" data-i="${i}">${thumb(it.k)}<div class="t"><div class="n">${esc(f.n)}</div><div class="s">${esc([f.b, f.sz].filter(Boolean).join(" · "))}${f.w ? " · לק\"ג" : ""} · ${range}</div></div>
+        <div class="qty"><button data-a="-">−</button><span>${it.q}</span><button data-a="+">+</button></div><button class="del" data-a="x" aria-label="מחק מהרשימה">🗑</button></div>`;
     }).join("");
   }
   const rows = compute();
@@ -212,7 +215,7 @@ function renderDeals() {
 }
 function dealHTML(x) {
   const f = itemInfo(x.k), pct = Math.round((1 - x.m[0] / x.p) * 100), inList = S.list.some(i => i.k === x.k);
-  return `<div class="deal"><div class="t"><div><b>${esc(f.n)}</b></div><div class="promo">${esc(x.m[2])}${x.m[3] ? " · מועדון" : ""}${x.m[1] > 1 ? ` · מ-${x.m[1]} יח'` : ""}</div>
+  return `<div class="deal">${thumb(x.k)}<div class="t"><div><b>${esc(f.n)}</b></div><div class="promo">${esc(x.m[2])}${x.m[3] ? " · מועדון" : ""}${x.m[1] > 1 ? ` · מ-${x.m[1]} יח'` : ""}</div>
     <div class="note">${esc(x.b.store.chainName)} ${esc(x.b.store.name)}</div></div>
     <div style="text-align:left"><div class="was">${money(x.p)}</div><div class="now">${money(x.m[0])}</div><div class="note" dir="ltr">−${pct}%</div></div>
     ${inList ? "" : `<button class="plus" data-add="${esc(x.k)}" style="width:36px;height:36px;border-radius:50%;padding:0">+</button>`}</div>`;
@@ -257,7 +260,7 @@ async function search() {
   const scored = hits.map(x => ({ x, a: avail(x), sc: score(x) })).sort((a, b) => b.sc - a.sc).slice(0, 40);
   $("results").innerHTML = scored.length ? scored.map(({ x, a }) => {
     const ps = selected.map(b => PRICES[b.store.file] && PRICES[b.store.file].p[x.k]).filter(v => v != null);
-    return `<div class="res" data-add="${esc(x.k)}"><div class="t"><div class="n">${esc(x.n)}</div><div class="s">${esc([x.b, x.sz].filter(Boolean).join(" · "))}${ps.length ? ` · מ-${money(Math.min(...ps))} · ב-${a} סניפים קרובים` : " · לא בסניפים הקרובים"}</div></div><button class="plus">+</button></div>`;
+    return `<div class="res" data-add="${esc(x.k)}">${thumb(x.k)}<div class="t"><div class="n">${esc(x.n)}</div><div class="s">${esc([x.b, x.sz].filter(Boolean).join(" · "))}${ps.length ? ` · מ-${money(Math.min(...ps))} · ב-${a} סניפים קרובים` : " · לא בסניפים הקרובים"}</div></div><button class="plus">+</button></div>`;
   }).join("") : `<div class="res"><div class="t muted">לא נמצא. נסה מילה אחרת.</div></div>`;
 }
 function addItem(k) {
@@ -275,7 +278,8 @@ document.addEventListener("click", e => {
   const qb = e.target.closest(".item [data-a]");
   if (qb) {
     const i = +qb.closest(".item").dataset.i, it = S.list[i], step = itemInfo(it.k).w ? 0.5 : 1;
-    if (qb.dataset.a === "+") it.q = +(it.q + step).toFixed(2);
+    if (qb.dataset.a === "x") S.list.splice(i, 1);
+    else if (qb.dataset.a === "+") it.q = +(it.q + step).toFixed(2);
     else if (it.q <= step) S.list.splice(i, 1); else it.q = +(it.q - step).toFixed(2);
     save(); renderAll();
   }
