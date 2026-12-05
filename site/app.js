@@ -22,7 +22,7 @@ async function loadBase() {
 async function loadCatalog() {
   if (CAT) return;
   CAT = await getJSON("data/catalog.json");
-  CATARR = Object.entries(CAT).map(([k, v]) => ({ k, n: v[0], b: v[1], sz: v[2], w: v[3], c: v[4], s: (v[0] + " " + v[1]).toLowerCase() }));
+  CATARR = Object.entries(CAT).map(([k, v]) => ({ k, n: v[0], b: cleanBrand(v[1]), sz: v[2], w: v[3], c: v[4], s: (v[0] + " " + v[1]).toLowerCase() }));
   CATARR.sort((a, b) => b.c - a.c);
 }
 async function loadPrices(files) {
@@ -65,10 +65,52 @@ function linePrice(file, k, q) {
   }
   return { total: q * p, base: q * p, promo: null, hint: m && (!m[3] || S.club) ? m : null };
 }
+// ---- similar-product substitutes for items a branch doesn't carry
+const toks = s => String(s || "").toLowerCase().replace(/[^\u05D0-\u05EAa-z0-9%]+/g, " ").trim().split(" ").filter(w => w.length > 1);
+const IDX = {}, SUBS = {};
+function branchIndex(file) {
+  if (IDX[file]) return IDX[file];
+  if (!CAT || !PRICES[file]) return {};
+  const ix = {};
+  for (const k of Object.keys((PRICES[file] || { p: {} }).p)) {
+    const c = CAT && CAT[k]; if (!c) continue;
+    const t = toks(c[0]); if (!t.length) continue;
+    (ix[t[0]] = ix[t[0]] || []).push(k);
+  }
+  return (IDX[file] = ix);
+}
+function findSub(file, k) {
+  if (!CAT || !PRICES[file]) return null;
+  const id = file + "|" + k; if (id in SUBS) return SUBS[id];
+  let best = null;
+  const c = CAT && CAT[k];
+  if (c) {
+    const t = toks(c[0]), set = new Set(t);
+    for (const k2 of branchIndex(file)[t[0]] || []) {
+      const c2 = CAT[k2];
+      if (c2[3] !== c[3] || (c[2] && c2[2] && c2[2] !== c[2])) continue;   // same sold-by-weight flag and size
+      const t2 = toks(c2[0]), inter = t2.filter(w => set.has(w)).length;
+      const sim = inter / new Set([...t, ...t2]).size;
+      if (sim < 0.34) continue;
+      const pr = PRICES[file].p[k2];
+      if (!best || sim > best.sim + 0.05 || (Math.abs(sim - best.sim) <= 0.05 && pr < best.pr)) best = { k: k2, sim, pr };
+    }
+  }
+  return (SUBS[id] = best && best.k);
+}
+function linePriceSub(file, k, q) {
+  const lp = linePrice(file, k, q); if (lp) return lp;
+  const sk = findSub(file, k); if (!sk) return null;
+  const l2 = linePrice(file, sk, q); if (l2) l2.sub = sk;
+  return l2;
+}
 function evalBranch(b) {
-  let t = 0, miss = [], promos = 0;
-  for (const it of S.list) { const lp = linePrice(b.store.file, it.k, it.q); if (lp) { t += lp.total; if (lp.promo) promos++; } else miss.push(it.k); }
-  return { b, t, miss, promos };
+  let t = 0, miss = [], promos = 0, subs = 0;
+  for (const it of S.list) {
+    const lp = linePriceSub(b.store.file, it.k, it.q);
+    if (lp) { t += lp.total; if (lp.promo) promos++; if (lp.sub) subs++; } else miss.push(it.k);
+  }
+  return { b, t, miss, promos, subs };
 }
 function compute() {
   // one row per chain: its best branch nearby (+ the home branch always as its own row)
@@ -91,7 +133,8 @@ function compute() {
 }
 
 // ---------------------------------------------------------------- render: list
-function itemInfo(k) { const v = CAT && CAT[k]; return v ? { n: v[0], b: v[1], sz: v[2], w: v[3] } : { n: k.replace(/^n:/, ""), b: "", sz: "", w: 0 }; }
+const cleanBrand = b => /^(לא ידוע|כללי|---|-+|unknown|0)?$/i.test(String(b || "").trim()) ? "" : b;
+function itemInfo(k) { const v = CAT && CAT[k]; return v ? { n: v[0], b: cleanBrand(v[1]), sz: v[2], w: v[3] } : { n: k.replace(/^n:/, ""), b: "", sz: "", w: 0 }; }
 function renderList() {
   $("listCount").textContent = S.list.length ? `(${S.list.length})` : "";
   if (!S.list.length) {
@@ -129,12 +172,12 @@ function renderCompare() {
     return `<div class="sc ${r === best ? "best" : ""} ${r === home ? "home" : ""}" data-f="${esc(r.b.store.file)}">
       <div class="t"><div class="n">${esc(r.b.store.chainName)}${r === best ? '<span class="badge">הכי זול</span>' : ""}${r === home ? '<span class="badge">הקבוע שלך</span>' : ""}</div>
       <div class="s">${esc(r.b.store.name)} · ${r.b.dist.toFixed(1)} ק"מ${r.promos ? ` · ${r.promos} מבצעים` : ""}</div>
-      ${r.miss.length ? `<div class="miss">${r.miss.length} מוצרים חסרים</div>` : ""}</div>
+      ${r.miss.length ? `<div class="miss">${r.miss.length} מוצרים חסרים</div>` : ""}${r.subs ? `<div class="s">${r.subs} מוצרים הוחלפו בדומים</div>` : ""}</div>
       <div class="p"><div class="tot">${money(r.t)}</div>${r !== home && cmp ? `<div class="d ${diff < 0 ? "neg" : "pos"}"><span dir="ltr">${diff < 0 ? "−" : "+"}₪${Math.abs(diff).toFixed(2)}</span></div>` : r === home ? `<div class="d">הרשת שלך</div>` : ""}</div></div>`;
   }).join("");
   // split basket
   let split = 0, ok = true;
-  for (const it of S.list) { const ps = selected.map(b => linePrice(b.store.file, it.k, it.q)).filter(Boolean).map(x => x.total); if (ps.length) split += Math.min(...ps); else ok = false; }
+  for (const it of S.list) { const ps = selected.map(b => linePriceSub(b.store.file, it.k, it.q)).filter(Boolean).map(x => x.total); if (ps.length) split += Math.min(...ps); else ok = false; }
   $("splitNote").innerHTML = ok && S.list.length > 1 && best.t - split > 0.5 ? `💡 אם קונים כל מוצר בסניף הכי זול שלו: ${money(split)}, עוד ${money(best.t - split)} חיסכון, אבל צריך לעבור בכמה סופרים.` : "";
 }
 function openBranch(file) {
@@ -145,9 +188,9 @@ function openBranch(file) {
     <table><tr><th>מוצר</th><th>כמות</th><th>כאן</th>${h ? `<th>${esc(h.store.chainName)}</th>` : ""}</tr>`;
   let t = 0, th = 0;
   for (const it of S.list) {
-    const f = itemInfo(it.k), lp = linePrice(file, it.k, it.q), lh = h && linePrice(h.store.file, it.k, it.q);
+    const f = itemInfo(it.k), lp = linePriceSub(file, it.k, it.q), lh = h && linePriceSub(h.store.file, it.k, it.q);
     if (lp) t += lp.total; if (lh) th += lh.total;
-    html += `<tr><td>${esc(f.n)}${lp && lp.promo ? `<div class="promo">🏷️ ${esc(lp.promo[2])}${lp.promo[3] ? " (מועדון)" : ""}</div>` : lp && lp.hint ? `<div class="promo">💡 ${esc(lp.hint[2])} (מ-${lp.hint[1]} יח')</div>` : ""}</td><td>${it.q}</td>
+    html += `<tr><td>${esc(f.n)}${lp && lp.sub ? `<div class="promo" style="color:var(--mut)">↔ במקום: ${esc(itemInfo(lp.sub).n)}</div>` : ""}${lp && lp.promo ? `<div class="promo">🏷️ ${esc(lp.promo[2])}${lp.promo[3] ? " (מועדון)" : ""}</div>` : lp && lp.hint ? `<div class="promo">💡 ${esc(lp.hint[2])} (מ-${lp.hint[1]} יח')</div>` : ""}</td><td>${it.q}</td>
       <td class="num">${lp ? money(lp.total) : "—"}</td>${h ? `<td class="num">${lh ? money(lh.total) : "—"}</td>` : ""}</tr>`;
   }
   html += `<tr><td><b>סה"כ</b></td><td></td><td class="num"><b>${money(t)}</b></td>${h ? `<td class="num"><b>${money(th)}</b></td>` : ""}</tr></table>`;
@@ -166,17 +209,6 @@ function renderDeals() {
   const mineU = mine.filter(x => { const id = x.k + "|" + x.b.store.chain; if (seenD.has(id)) return false; seenD.add(id); return true; });
   mine.length = 0; mine.push(...mineU);
   $("dealsMine").innerHTML = mine.length ? mine.map(dealHTML).join("") : `<div class="empty">אין כרגע מבצעים על מוצרים מהרשימה שלך בסניפים הקרובים.</div>`;
-  const top = [];
-  if (homeBranch && CAT) {
-    const d = PRICES[homeBranch.store.file];
-    for (const [k, m] of Object.entries(d ? d.m : {})) {
-      if (m[3] && !S.club) continue;
-      const c = CAT[k]; if (!c || c[4] < 3) continue;
-      top.push({ k, b: homeBranch, p: d.p[k], m });
-    }
-    top.sort((a, b) => (a.m[0] / a.p) - (b.m[0] / b.p));
-  }
-  $("dealsTop").innerHTML = top.length ? top.slice(0, 40).map(dealHTML).join("") : `<div class="empty">אין נתונים.</div>`;
 }
 function dealHTML(x) {
   const f = itemInfo(x.k), pct = Math.round((1 - x.m[0] / x.p) * 100), inList = S.list.some(i => i.k === x.k);
@@ -218,7 +250,8 @@ async function search() {
     let sc = Math.min(a, 4) * 2;                                   // sold nearby
     if (x.s.startsWith(toks[0])) sc += 4;                          // name starts with the query
     if (toks.every(t => w.some(z => z.startsWith(t)))) sc += 2;   // whole-word match
-    if (x.w) sc += 1;                                              // fresh produce sold by weight
+    if (x.w) sc += toks.length === 1 ? 5 : 2;                     // fresh produce sold by weight first
+    if (/חמוץ|במלח|בחומץ|כבוש|משומר|מחית|רסק|רוטב/.test(x.n) && !toks.some(t => /חמוץ|מלח|חומץ|כבוש|משומר|מחית|רסק|רוטב/.test(t))) sc -= 3;
     return sc + Math.min(x.c, 20) / 10 - x.n.length / 60;
   };
   const scored = hits.map(x => ({ x, a: avail(x), sc: score(x) })).sort((a, b) => b.sc - a.sc).slice(0, 40);
