@@ -15,18 +15,25 @@ let selected = [];   // branches in comparison: [{store, dist}]
 let homeBranch = null;
 
 // ---------------------------------------------------------------- data
-async function getJSON(url) { const r = await fetch(url, { cache: "no-cache" }); if (!r.ok) throw new Error(url + " " + r.status); return r.json(); }
+// meta.json is always fetched fresh; every other data file carries the data version (?u=),
+// so the service worker can serve it straight from the phone's cache until the next price update
+let DV = "";
+async function getJSON(url, fresh) { const r = await fetch(url, fresh ? { cache: "no-cache" } : undefined); if (!r.ok) throw new Error(url + " " + r.status); return r.json(); }
+const dURL = f => `data/${f}?u=${encodeURIComponent(DV)}`;
 async function loadBase() {
-  [META, STORES] = await Promise.all([getJSON("data/meta.json"), getJSON("data/stores.json")]);
+  try { META = await getJSON("data/meta.json", true); localStorage.setItem("salzol.meta", JSON.stringify(META)); }
+  catch (e) { META = JSON.parse(localStorage.getItem("salzol.meta") || "null"); if (!META) throw e; }   // offline: last known version
+  DV = META.updated || "";
+  STORES = await getJSON(dURL("stores.json"));
 }
 async function loadCatalog() {
   if (CAT) return;
-  CAT = await getJSON("data/catalog.json");
+  CAT = await getJSON(dURL("catalog.json"));
   CATARR = Object.entries(CAT).map(([k, v]) => ({ k, n: v[0], b: cleanBrand(v[1]), sz: v[2], w: v[3], c: v[4], s: (v[0] + " " + v[1]).toLowerCase() }));
   CATARR.sort((a, b) => b.c - a.c);
 }
 async function loadPrices(files) {
-  await Promise.all(files.filter(f => !PRICES[f]).map(async f => { try { PRICES[f] = await getJSON("data/s/" + f); } catch (e) { PRICES[f] = { p: {}, m: {}, err: 1 }; } }));
+  await Promise.all(files.filter(f => !PRICES[f]).map(async f => { try { PRICES[f] = await getJSON(dURL("s/" + f)); } catch (e) { PRICES[f] = { p: {}, m: {}, err: 1 }; } }));
 }
 
 // ---------------------------------------------------------------- geo
@@ -164,26 +171,71 @@ document.addEventListener("error", e => {
   const im = e.target; if (!im.classList || !im.classList.contains("th")) return;
   const n = +im.dataset.s + 1; if (n < IMG_SRC.length) { im.dataset.s = n; im.src = IMG_SRC[n](im.dataset.b); } else im.remove();
 }, true);
+let LAST_ROWS = null;
+const selK = k => `.item[data-k="${CSS.escape(k)}"]`;
+function rangeHTML(k) {
+  const ps = selected.map(b => linePrice(b.store.file, k, 1)).filter(Boolean).map(x => x.base);
+  return ps.length ? (ps.length > 1 && Math.max(...ps) > Math.min(...ps) ? `${money(Math.min(...ps))} עד ${money(Math.max(...ps))}` : money(ps[0])) : "לא נמצא בסניפים הקרובים";
+}
+// a promotion on this item in the branch you'd shop at (cheapest for the list, else your usual one)
+function dealFor(it) {
+  const cands = [LAST_ROWS && LAST_ROWS[0] && LAST_ROWS[0].b, homeBranch].filter(Boolean);
+  for (const b of [...new Set(cands)]) {
+    const d = PRICES[b.store.file]; if (!d) continue;
+    const p = d.p[it.k], m = d.m[it.k];
+    if (p == null || !m || (m[3] && !S.club) || !(m[0] < p)) continue;
+    return { b, p, m };
+  }
+  return null;
+}
+function dealChip(it) {
+  if (itemInfo(it.k).w) return "";
+  const x = dealFor(it); if (!x) return "";
+  const { b, p, m } = x, n = m[1] || 1, where = esc(b.store.chainName), txt = esc(m[2] || "מבצע");
+  const target = Math.ceil(it.q / n) * n;
+  if (n > 1 && target !== it.q) {
+    const save$ = target * p - (Math.floor(target / n) * n * m[0]);
+    return `<button class="dealbtn" data-a="deal" data-q="${target}">🏷️ ${txt} ב${where}${m[3] ? " (מועדון)" : ""} · <b>קח ${target}</b>${save$ > 0.05 ? ` וחסוך ${moneyT(save$)}` : ""}</button>`;
+  }
+  return `<div class="dealon">🏷️ במבצע ב${where}: ${txt}${m[3] ? " (מועדון)" : ""}</div>`;
+}
+function itemHTML(it) {
+  const f = itemInfo(it.k);
+  return `<div class="item" data-k="${esc(it.k)}">${thumb(it.k)}<div class="t"><div class="n">${esc(f.n)}</div><div class="s">${esc([f.b, f.sz].filter(Boolean).join(" · "))}${f.w ? " · לק\"ג" : ""} · ${rangeHTML(it.k)}</div></div>
+    <div class="qty"><button data-a="-">−</button><span>${it.q}</span><button data-a="+">+</button></div><button class="del" data-a="x" aria-label="מחק מהרשימה">🗑</button><div class="dc">${dealChip(it)}</div></div>`;
+}
 function renderList() {
   $("listCount").textContent = S.list.length ? `(${S.list.length})` : "";
   if (!S.list.length) {
     $("list").innerHTML = `<div class="empty">הרשימה ריקה.<br>חפש מוצר למעלה ולחץ + כדי להוסיף.${S.recent.length ? "<br><br>נקנו לאחרונה:" : ""}</div>` +
       S.recent.slice(0, 12).map(k => `<div class="res" data-add="${esc(k)}">${thumb(k)}<div class="t"><div class="n">${esc(itemInfo(k).n)}</div></div><button class="plus">+</button></div>`).join("");
-  } else {
-    $("list").innerHTML = S.list.map((it, i) => {
-      const f = itemInfo(it.k);
-      const ps = selected.map(b => linePrice(b.store.file, it.k, 1)).filter(Boolean).map(x => x.base);
-      const range = ps.length ? (ps.length > 1 && Math.max(...ps) > Math.min(...ps) ? `${money(Math.min(...ps))} עד ${money(Math.max(...ps))}` : money(ps[0])) : "לא נמצא בסניפים הקרובים";
-      return `<div class="item" data-i="${i}">${thumb(it.k)}<div class="t"><div class="n">${esc(f.n)}</div><div class="s">${esc([f.b, f.sz].filter(Boolean).join(" · "))}${f.w ? " · לק\"ג" : ""} · ${range}</div></div>
-        <div class="qty"><button data-a="-">−</button><span>${it.q}</span><button data-a="+">+</button></div><button class="del" data-a="x" aria-label="מחק מהרשימה">🗑</button></div>`;
-    }).join("");
-  }
-  const rows = compute();
+  } else $("list").innerHTML = S.list.map(itemHTML).join("");
+  scheduleSummary();
+}
+// the whole-list totals are the heavy part: run them right after the tap has been painted
+let sumT = 0;
+function scheduleSummary() {
+  cancelAnimationFrame(sumT);
+  sumT = requestAnimationFrame(() => setTimeout(() => {
+    LAST_ROWS = S.list.length ? compute() : [];
+    renderMini();
+    for (const it of S.list) { const el = document.querySelector(selK(it.k) + " .dc"); if (el) { const h = dealChip(it); if (el.innerHTML !== h) el.innerHTML = h; } }
+  }, 0));
+}
+function renderMini() {
+  const rows = LAST_ROWS || [];
   if (S.list.length && rows.length) {
     const best = rows[0], home = rows.find(r => r.b === homeBranch);
     const save$ = home && home !== best && home.miss.length === best.miss.length ? home.t - best.t : 0;
     $("miniSummary").innerHTML = `<div class="mini" data-go="compare">הכי זול: <b>${esc(best.b.store.chainName)}</b> · ${money(best.t)}${save$ > 0.01 ? ` · חוסך <b style="color:var(--green)">${money(save$)}</b> לעומת ${esc(home.b.store.chainName)}` : home === best ? " · הסופר הקבוע שלך הכי זול 🎉" : ""} <span class="muted">‹ להשוואה המלאה</span></div>`;
   } else $("miniSummary").innerHTML = "";
+}
+// quantity change: touch only that row, then refresh totals and the other tabs lazily
+function updateItem(k) {
+  const it = S.list.find(i => i.k === k), el = document.querySelector(selK(k));
+  if (!it) { if (el) el.remove(); $("listCount").textContent = S.list.length ? `(${S.list.length})` : ""; if (!S.list.length) renderList(); }
+  else if (el) { el.querySelector(".qty span").textContent = it.q; el.querySelector(".dc").innerHTML = dealChip(it); }
+  markDirty(); scheduleSummary();
 }
 
 // ---------------------------------------------------------------- render: compare
@@ -293,7 +345,8 @@ function addItem(k) {
   const f = itemInfo(k), ex = S.list.find(i => i.k === k);
   if (ex) ex.q = +(ex.q + (f.w ? 0.5 : 1)).toFixed(2); else S.list.push({ k, q: 1 });
   S.recent = [k, ...S.recent.filter(x => x !== k)].slice(0, 40);
-  save(); toast("נוסף: " + f.n); renderAll();
+  save(); toast(ex ? `${f.n} ×${ex.q}` : "נוסף: " + f.n);
+  if (ex && document.querySelector(selK(k))) updateItem(k); else renderAll();
 }
 
 // ---------------------------------------------------------------- events
@@ -303,17 +356,20 @@ document.addEventListener("click", e => {
   const sc = e.target.closest(".sc"); if (sc) { openBranch(sc.dataset.f); return; }
   const qb = e.target.closest(".item [data-a]");
   if (qb) {
-    const i = +qb.closest(".item").dataset.i, it = S.list[i], step = itemInfo(it.k).w ? 0.5 : 1;
-    if (qb.dataset.a === "x") S.list.splice(i, 1);
-    else if (qb.dataset.a === "+") it.q = +(it.q + step).toFixed(2);
+    const k = qb.closest(".item").dataset.k, i = S.list.findIndex(x => x.k === k); if (i < 0) return;
+    const it = S.list[i], step = itemInfo(k).w ? 0.5 : 1, a = qb.dataset.a;
+    if (a === "x") S.list.splice(i, 1);
+    else if (a === "deal") { it.q = +qb.dataset.q; toast(`עודכן ל-${it.q} בשביל המבצע`); }
+    else if (a === "+") it.q = +(it.q + step).toFixed(2);
     else if (it.q <= step) S.list.splice(i, 1); else it.q = +(it.q - step).toFixed(2);
-    save(); renderAll();
+    save(); updateItem(k);
   }
 });
 $("nav").addEventListener("click", e => { const b = e.target.closest("button"); if (b) tab(b.dataset.tab); });
 function tab(name) {
   document.querySelectorAll(".tab").forEach(t => t.classList.toggle("active", t.id === "tab-" + name));
   document.querySelectorAll("nav button").forEach(b => b.classList.toggle("active", b.dataset.tab === name));
+  CUR_TAB = name; renderVisible();
   window.scrollTo(0, 0);
 }
 $("clearBtn").onclick = () => { if (S.list.length && confirm("למחוק את כל הרשימה?")) { S.list = []; save(); renderAll(); } };
@@ -352,11 +408,19 @@ $("sheetClose").onclick = () => $("sheet").hidden = true;
 $("sheet").onclick = e => { if (e.target.id === "sheet") $("sheet").hidden = true; };
 
 // ---------------------------------------------------------------- boot
-function renderAll() { renderList(); renderCompare(); renderDeals(); if ($("q").value) search(); }
+// compare/deals are rebuilt only when you open them (or if they're on screen)
+const DIRTY = { compare: true, deals: true };
+let CUR_TAB = "list";
+function markDirty() { DIRTY.compare = DIRTY.deals = true; renderVisible(); }
+function renderVisible() {
+  if (CUR_TAB === "compare" && DIRTY.compare) { DIRTY.compare = false; renderCompare(); }
+  if (CUR_TAB === "deals" && DIRTY.deals) { DIRTY.deals = false; renderDeals(); }
+}
+function renderAll() { renderList(); markDirty(); }
 async function refresh() {
   const withD = pickBranches() || [];
   await loadPrices(selected.map(b => b.store.file));
-  renderSettings(withD); renderAll();
+  renderSettings(withD); renderAll(); if ($("q").value) search();
 }
 (async () => {
   try { await loadBase(); }
