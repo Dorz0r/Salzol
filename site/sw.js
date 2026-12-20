@@ -1,5 +1,5 @@
-const V = "salzol-v7", D = "salzol-data";
-const SHELL = ["./", "index.html", "app.js?v=7", "app.css?v=7", "manifest.webmanifest", "icon-180.png", "icon-512.png"];
+const V = "salzol-v8", D = "salzol-data";
+const SHELL = ["./", "index.html", "app.js?v=8", "app.css?v=8", "manifest.webmanifest", "icon-180.png", "icon-512.png"];
 self.addEventListener("install", e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL))); self.skipWaiting(); });
 self.addEventListener("activate", e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V && k !== D).map(k => caches.delete(k))))); self.clients.claim(); });
 self.addEventListener("fetch", e => {
